@@ -160,7 +160,57 @@ To validate the choice of Random Forest, we benchmarked it against standard base
   ![Image](https://github.com/user-attachments/assets/b0bf4b57-5a19-4d96-b24b-082941c34935)
 
 ### 10. Future Directions
-Next phases of research include:
+Next phases of research include:# Epidemic Simulator (SIR Model)
+
+This is a simple simulation I built using **Julia** to visualize how a disease spreads through a population. I wanted to practice using the `DifferentialEquations.jl` package to solve systems of ODEs (Ordinary Differential Equations).
+
+## What it does
+The simulation uses the **SIR Model**, which splits the population into three groups:
+1.  **Susceptible (S):** Healthy people who can catch the virus.
+2.  **Infected (I):** People currently sick and spreading it.
+3.  **Recovered (R):** People who have recovered and are now immune.
+
+## The Math
+I solved the following system of equations to generate the graph:
+
+* **dS/dt = -βSI** (Healthy people getting sick)
+* **dI/dt = βSI - γI** (New infections minus recoveries)
+* **dR/dt = γI** (People recovering)
+
+Where:
+* `β` (Beta) is the infection rate.
+* `γ` (Gamma) is the recovery rate.
+
+## The Results
+Here is the output for a population of 1000 people over 60 days:
+
+![Simulation Result](epidemic_plot.png)
+
+*Note: In this specific run, I used a high infection rate (β=0.5), so the spike happens very quickly.*
+
+## How to Run This Code
+
+You need to have Julia installed.
+
+1.  Clone this repository:
+    ```bash
+    git clone [https://github.com/Ranakghosh7/Epidemic-Sim.jl.git](https://github.com/Ranakghosh7/Epidemic-Sim.jl.git)
+    cd Epidemic-Sim.jl
+    ```
+
+2.  Open Julia in this folder and install the required packages:
+    ```julia
+    using Pkg
+    Pkg.add("DifferentialEquations")
+    Pkg.add("Plots")
+    ```
+
+3.  Run the simulation:
+    ```julia
+    include("epidemic.jl")
+    ```
+
+The script will save a new image file called `epidemic_plot.png` in the folder.  
 
 * [ ] Add LSTM / Temporal Deep-Learning forecasting.
 
