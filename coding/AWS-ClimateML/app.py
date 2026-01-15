@@ -17,7 +17,7 @@ def get_weather():
         return jsonify({'error': 'Please enter a city name!'})
 
     # 1. Geocoding: Convert City Name -> Latitude & Longitude
-    # We use Open-Meteo's Geocoding API
+    # We use Open-Meteo's Geocoding API 
     geo_url = f"https://geocoding-api.open-meteo.com/v1/search?name={city}&count=1&language=en&format=json"
     
     try:
