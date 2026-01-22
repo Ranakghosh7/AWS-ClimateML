@@ -8,7 +8,7 @@
 > **Live API:** [http://51.21.220.147:5000](http://51.21.220.147:5000)  
 > **Project Type:** Applied Machine Learning / Cloud Systems Research  
 > **Author:** Ranak Ghosh  
-> **Version:** 1.0  
+> **Version:** 1.0   
 
 ---
 
