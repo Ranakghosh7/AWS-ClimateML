@@ -7,7 +7,7 @@ app = Flask(__name__)
 @app.route('/')
 def home():
     return render_template('index.html')
-
+ 
 # Route to get Real-Time Weather
 @app.route('/get_weather', methods=['POST']) 
 def get_weather():
