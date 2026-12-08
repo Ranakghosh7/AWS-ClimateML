@@ -1,4 +1,5 @@
-# Development and test dependencies for the local agent layer.
+# Development and test dependencies for the local agent layer and /predict tests.
 # Usage: pip install -r requirements-dev.txt && pytest
 -r requirements-agent.txt
+-r coding/AWS-ClimateML/requirements.txt
 pytest>=8.0
