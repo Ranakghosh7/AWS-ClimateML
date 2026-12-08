@@ -125,7 +125,7 @@ def test_predict_rain_posts_expected_payload_and_returns_api_data() -> None:
     post.assert_called_once()
     url = post.call_args.args[0]
     kwargs = post.call_args.kwargs
-    assert url == "http://51.21.220.147:5000/predict"
+    assert url == "http://127.0.0.1:5000/predict"
     assert kwargs["json"] == {"features": VALID_VECTOR}
     assert kwargs["timeout"] == 10.0
     assert result["status"] == "success"
@@ -180,6 +180,27 @@ def test_predict_rain_handles_http_error() -> None:
     assert result["status"] == "error"
     assert "500" in result["error"]
     assert "internal error" in result["error"]
+
+
+@pytest.mark.parametrize(
+    ("status_code", "expected_phrase"),
+    [
+        (400, "rejected the input"),
+        (503, "unavailable"),
+    ],
+)
+def test_predict_rain_surfaces_api_rejection_and_unavailability(
+    status_code: int, expected_phrase: str
+) -> None:
+    response = FakeResponse(status_code=status_code, text="server detail")
+
+    with patch.object(tools.requests, "post", return_value=response):
+        result = tools.predict_rain(**VALID_INPUTS)
+
+    assert result["status"] == "error"
+    assert result["http_status"] == status_code
+    assert expected_phrase in result["error"]
+    assert "server detail" in result["error"]
 
 
 def test_predict_rain_handles_non_json_response() -> None:

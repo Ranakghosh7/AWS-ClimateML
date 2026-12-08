@@ -12,8 +12,8 @@ from typing import Any
 
 import requests
 
-# Default target is the deployed EC2 API. Override with CLIMATE_API_URL.
-DEFAULT_API_URL = "http://51.21.220.147:5000"
+# Default target is the local Flask API. Override with CLIMATE_API_URL.
+DEFAULT_API_URL = "http://127.0.0.1:5000"
 DEFAULT_API_TIMEOUT = 10.0
 
 # The order the /predict endpoint expects. Keep this tuple as the single
@@ -178,11 +178,26 @@ def predict_rain(
         return {"status": "error", "error": f"Prediction API request failed: {exc}"}
 
     if not response.ok:
-        detail = (response.text or "").strip()[:200]
-        message = f"Prediction API returned HTTP {response.status_code}."
+        detail = (response.text or "").strip()[:300]
+        if response.status_code == 400:
+            message = (
+                "Prediction API rejected the input (HTTP 400). "
+                "Check the five feature values and their ranges."
+            )
+        elif response.status_code == 503:
+            message = (
+                "Prediction API is unavailable (HTTP 503). "
+                "The prediction model is missing or failed to load."
+            )
+        else:
+            message = f"Prediction API returned HTTP {response.status_code}."
         if detail:
-            message = f"{message} {detail}"
-        return {"status": "error", "error": message}
+            message = f"{message} Server detail: {detail}"
+        return {
+            "status": "error",
+            "error": message,
+            "http_status": response.status_code,
+        }
 
     try:
         data = response.json()
