@@ -80,6 +80,8 @@ This model was selected because it is interpretable, robust to outliers, resista
 **Key Observation:**
 Drops in atmospheric pressure combined with increased humidity strongly correlate with rainfall. This aligns with meteorological theory, supporting the model's validity rather than it simply being a "black-box" statistical fit.
 
+> **Dataset / split note:** The ~0.85 figure is the **WeatherAUS** test-set accuracy reported for the 80/20 train-test split implemented in `train_model.py` (`test_size=0.2`, `random_state=42`). The benchmark table in the next section comes from a different, synthetic dataset and is not directly comparable.
+
 ---
 
 ## 🏗️ System Architecture
@@ -119,6 +121,8 @@ Researchers and developers can access the model via the REST API.
   "features": [23.5, 65, 7.4, 4.0, 1013.2]
 }
 ```
+Features must be supplied in this exact order: **temperature (°C), humidity (%), wind speed (km/h), cloud cover (oktas 0–8), pressure (hPa)**.
+
 Response Example:
 ```json
 {
@@ -126,6 +130,107 @@ Response Example:
   "confidence": 0.82
 }
 ```
+
+> **Repository note:** The checked-in `coding/AWS-ClimateML/app.py` currently exposes `/` and `/get_weather`. The `/predict` contract above is the interface used by the deployed API and by the local agent; verify that the deployment you target exposes it.
+
+---
+
+## 🤖 Local AI Agents
+
+CloudClimateML includes an optional **local AI agent layer** in `src/agents/`. It lets a user describe weather conditions in natural language, uses a local LLM to extract the five model inputs, calls the deployed API, and explains the answer.
+
+### Architecture
+
+```text
+User (CLI or optional local web UI)
+        ↓
+Local Ollama agent  (qwen2.5:7b by default)
+  • extracts the 5 features
+  • validates ranges / asks for missing values
+  • calls predict_rain(...)
+        ↓  HTTP POST /predict
+AWS EC2 Flask API  (unchanged, Free Tier)
+        ↓
+Local LLM explains the prediction and confidence
+```
+
+Only the five-feature HTTP request goes to EC2. The language model and the conversation stay on the user's machine.
+
+### Why local?
+
+* **Privacy:** weather descriptions and conversations do not leave the machine; only the numeric prediction request is sent to EC2.
+* **Free:** no paid LLM API, no GPU instance, and no extra EC2 cost.
+* **Keeps EC2 lightweight:** the Free Tier instance only serves the prediction endpoint and does not run a 7B model.
+* **Off by default:** `src/agents/` is not imported by the deployed Flask app, so the existing API behaviour is unchanged.
+
+### Setup
+
+Prerequisites: Python 3.10+ and [Ollama](https://ollama.com/) installed and running locally.
+
+```bash
+# 1. Pull the default local model (or choose another Ollama model)
+ollama pull qwen2.5:7b
+
+# 2. From the repository root, install the agent dependencies
+python -m venv .venv
+source .venv/bin/activate
+pip install -r requirements-agent.txt
+
+# 3. Optional configuration (defaults shown)
+export CLIMATE_AGENT_MODEL=qwen2.5:7b
+export CLIMATE_API_URL=http://51.21.220.147:5000
+export CLIMATE_API_TIMEOUT=10
+
+# 4. Run the interactive CLI
+python -m src.agents.climate_agent
+```
+
+Type `exit` or `quit` to stop. The agent makes at most four model/tool round trips per message.
+
+### Example conversation
+
+```text
+You: Tomorrow looks like 24 C, 68% humidity, 12 km/h wind, 6 oktas of cloud,
+     and the pressure is 1004 hPa. Will it rain?
+
+Agent: [calls predict_rain(temperature=24, humidity=68, wind_speed=12,
+        cloud_cover=6, pressure=1004)]
+
+Agent: The model predicts Rain with about 82% confidence. Falling pressure
+combined with high humidity is the strongest rain signal in these values.
+Keep in mind that the model was trained on Australian WeatherAUS data, so it
+may not generalise to other climates.
+```
+
+### Optional local web UI
+
+A separate Flask app exposes the same agent at `POST /chat` and serves a small chat page. It runs only when started manually and never affects the EC2 deployment:
+
+```bash
+python -m src.agents.chat_server
+# open http://127.0.0.1:5001
+```
+
+Request body: `{"message": "...", "history": [{"role": "user", "content": "..."}]}`.
+
+### Tests
+
+The agent tests are fully offline — no Ollama process and no network access are required:
+
+```bash
+pip install -r requirements-dev.txt
+pytest
+```
+
+### Limitation: small local models can mis-extract numbers
+
+A 7B local model is convenient and private, but it can misread values such as "1013" as "103", confuse units, or swap fields. This is why the agent:
+
+1. validates every input against a plausible physical range before calling the API;
+2. returns a clear error and asks the model to request corrected values instead of predicting;
+3. is instructed to ask for missing values rather than guess them.
+
+Always check the extracted values when a prediction looks surprising.
 
 ---
 
@@ -137,6 +242,8 @@ To validate the choice of Random Forest, we benchmarked it against standard base
 | Logistic Regression (Baseline) | 0.9300 | 0.9346 |
 | Decision Tree | 0.9500 | 0.9519 |
 | **Random Forest (Proposed)** | **0.9650** | **0.9671** |
+
+> **Dataset / split note:** These scores are produced by `src/experiment_runner.py` on a synthetic `sklearn.datasets.make_classification` dataset (1,000 samples, 5 features, 80/20 split), **not on WeatherAUS**. They are a model-family sanity check only. The WeatherAUS result is the ~0.85 test accuracy reported above; the two sets of numbers should not be compared directly.
 
 **Key Findings:**
 * **Non-Linear Capability:** The Random Forest outperformed the Logistic Regression baseline (~5.5% improvement), indicating that the weather data contains complex, non-linear feature interactions that simple linear models cannot capture.
@@ -160,66 +267,13 @@ To validate the choice of Random Forest, we benchmarked it against standard base
   ![Image](https://github.com/user-attachments/assets/b0bf4b57-5a19-4d96-b24b-082941c34935)
 
 ### 10. Future Directions
-Next phases of research include:# Epidemic Simulator (SIR Model)
+Next phases of research include:
 
-This is a simple simulation I built using **Julia** to visualize how a disease spreads through a population. I wanted to practice using the `DifferentialEquations.jl` package to solve systems of ODEs (Ordinary Differential Equations).
-
-## What it does
-The simulation uses the **SIR Model**, which splits the population into three groups:
-1.  **Susceptible (S):** Healthy people who can catch the virus.
-2.  **Infected (I):** People currently sick and spreading it.
-3.  **Recovered (R):** People who have recovered and are now immune.
-
-## The Math
-I solved the following system of equations to generate the graph:
-
-* **dS/dt = -βSI** (Healthy people getting sick)
-* **dI/dt = βSI - γI** (New infections minus recoveries)
-* **dR/dt = γI** (People recovering)
-
-Where:
-* `β` (Beta) is the infection rate.
-* `γ` (Gamma) is the recovery rate.
-
-## The Results
-Here is the output for a population of 1000 people over 60 days:
-
-![Simulation Result](epidemic_plot.png)
-
-*Note: In this specific run, I used a high infection rate (β=0.5), so the spike happens very quickly.*
-
-## How to Run This Code
-
-You need to have Julia installed.
-
-1.  Clone this repository:
-    ```bash
-    git clone [https://github.com/Ranakghosh7/Epidemic-Sim.jl.git](https://github.com/Ranakghosh7/Epidemic-Sim.jl.git)
-    cd Epidemic-Sim.jl
-    ```
-
-2.  Open Julia in this folder and install the required packages:
-    ```julia
-    using Pkg
-    Pkg.add("DifferentialEquations")
-    Pkg.add("Plots")
-    ```
-
-3.  Run the simulation:
-    ```julia
-    include("epidemic.jl")
-    ```
-
-The script will save a new image file called `epidemic_plot.png` in the folder.  
-
+* [x] **Local AI agents** — optional Ollama-powered assistant that extracts features from natural language and explains API predictions (see [Local AI Agents](#-local-ai-agents)).
 * [ ] Add LSTM / Temporal Deep-Learning forecasting.
-
 * [ ] Implement Automated Retraining Pipelines (CI/CD for ML).
-
 * [ ] Dockerized Deployment (AWS ECS / Kubernetes).
-
 * [ ] Explainability using SHAP and feature attribution.
-
 * [ ] Uncertainty quantification.
 
 ### 11. Research Impact
@@ -231,14 +285,32 @@ CloudClimateML demonstrates that high-quality, deployable AI systems can be buil
 ```
 AWS-ClimateML/
 │
-├── app/                # Flask API application
-├── src/                # ML pipeline scripts
-├── models/             # Serialized model (.pkl)
-├── data/               # Dataset documentation
-├── templates/          # Frontend UI (HTML)
-├── static/             # Assets / CSS
+├── coding/
+│   └── AWS-ClimateML/          # Existing Flask app + ML pipeline
+│       ├── app.py              # Flask API (/, /get_weather)
+│       ├── preprocess.py
+│       ├── train_model.py
+│       ├── src/                # Training / experiment scripts
+│       ├── model/model.pkl     # Serialized RandomForest model
+│       ├── data/weatherAUS.csv
+│       ├── templates/index.html
+│       └── requirements.txt    # Production API dependencies
 │
-└── README.md           # Project Documentation
+├── src/
+│   └── agents/                 # Local AI agent layer (not deployed)
+│       ├── __init__.py
+│       ├── climate_agent.py    # Ollama tool-calling loop + CLI
+│       ├── tools.py            # Validation + POST /predict client
+│       ├── chat_server.py      # Optional local Flask /chat wrapper
+│       └── templates/chat.html
+│
+├── tests/                      # Offline pytest suite
+│   └── test_agent_tools.py
+│
+├── requirements-agent.txt      # Local agent dependencies
+├── requirements-dev.txt        # Agent + test dependencies
+├── pytest.ini
+└── README.md                   # Project documentation
 ```
 ### Acknowledgements
 * Australian Bureau of Meteorology for the open-access dataset.
@@ -265,5 +337,6 @@ If you use this code or methodology in your research, please cite it as follows:
   year = {2025},
   publisher = {GitHub},
   journal = {GitHub repository},
-  howpublished = {\url{[https://github.com/YOUR_USERNAME/AWS-ClimateML](https://github.com/YOUR_USERNAME/AWS-ClimateML)}}
+  howpublished = {\url{https://github.com/Ranakghosh7/AWS-ClimateML}}
 }
+```
