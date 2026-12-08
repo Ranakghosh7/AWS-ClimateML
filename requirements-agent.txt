@@ -1,0 +1,7 @@
+# Dependencies for the optional local AI agent layer.
+# These are NOT installed on the EC2 Free Tier deployment; the agent runs on
+# the user's machine and only sends HTTP requests to the deployed API.
+
+requests>=2.31
+ollama>=0.4
+flask>=3.0
