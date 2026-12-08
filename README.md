@@ -131,13 +131,13 @@ Response Example:
 }
 ```
 
-> **Repository note:** The checked-in `coding/AWS-ClimateML/app.py` currently exposes `/` and `/get_weather`. The `/predict` contract above is the interface used by the deployed API and by the local agent; verify that the deployment you target exposes it.
+> **Repository note:** The checked-in `coding/AWS-ClimateML/app.py` exposes `/predict` alongside `/` and `/get_weather`. It loads the retrained 5-feature pipeline from `models/model_5feat.pkl`; the original 20-feature `model/model.pkl` is untouched.
 
 ---
 
 ## 🤖 Local AI Agents
 
-CloudClimateML includes an optional **local AI agent layer** in `src/agents/`. It lets a user describe weather conditions in natural language, uses a local LLM to extract the five model inputs, calls the deployed API, and explains the answer.
+CloudClimateML includes an optional **local AI agent layer** in `src/agents/`. It lets a user describe weather conditions in natural language, uses a local LLM to extract the five model inputs, calls the prediction API, and explains the answer.
 
 ### Architecture
 
@@ -149,41 +149,55 @@ Local Ollama agent  (qwen2.5:7b by default)
   • validates ranges / asks for missing values
   • calls predict_rain(...)
         ↓  HTTP POST /predict
-AWS EC2 Flask API  (unchanged, Free Tier)
+Local Flask API  (default: http://127.0.0.1:5000)
+  • loads models/model_5feat.pkl
+  • returns prediction + confidence
         ↓
 Local LLM explains the prediction and confidence
 ```
 
-Only the five-feature HTTP request goes to EC2. The language model and the conversation stay on the user's machine.
+By default the agent talks to the local Flask API, so the whole loop runs on
+your machine. Set `CLIMATE_API_URL` to the EC2 URL if you want to target the
+deployed API instead. The language model and the conversation always stay
+local.
 
 ### Why local?
 
-* **Privacy:** weather descriptions and conversations do not leave the machine; only the numeric prediction request is sent to EC2.
-* **Free:** no paid LLM API, no GPU instance, and no extra EC2 cost.
-* **Keeps EC2 lightweight:** the Free Tier instance only serves the prediction endpoint and does not run a 7B model.
-* **Off by default:** `src/agents/` is not imported by the deployed Flask app, so the existing API behaviour is unchanged.
+* **Privacy:** weather descriptions and conversations do not leave the machine; only the numeric prediction request is sent to the configured API.
+* **Free:** no paid LLM API, no GPU instance, and no extra cloud cost.
+* **Keeps the API lightweight:** the Flask service only runs the small scikit-learn pipeline and does not host a 7B model.
+* **Off by default:** `src/agents/` is not imported by the Flask app, so the existing API behaviour is unchanged.
 
 ### Setup
 
 Prerequisites: Python 3.10+ and [Ollama](https://ollama.com/) installed and running locally.
 
 ```bash
-# 1. Pull the default local model (or choose another Ollama model)
-ollama pull qwen2.5:7b
-
-# 2. From the repository root, install the agent dependencies
+# 1. Create and activate a virtual environment
 python -m venv .venv
 source .venv/bin/activate
+
+# 2. Install the Flask API and local agent dependencies
+pip install -r coding/AWS-ClimateML/requirements.txt
 pip install -r requirements-agent.txt
 
-# 3. Optional configuration (defaults shown)
+# 3. Start the local prediction API (terminal 1)
+python coding/AWS-ClimateML/app.py
+
+# 4. In terminal 2 (same venv), pull the default local model
+ollama pull qwen2.5:7b
+
+# 5. Optional configuration (defaults shown)
 export CLIMATE_AGENT_MODEL=qwen2.5:7b
-export CLIMATE_API_URL=http://51.21.220.147:5000
+export CLIMATE_API_URL=http://127.0.0.1:5000
 export CLIMATE_API_TIMEOUT=10
 
-# 4. Run the interactive CLI
+# 6. Run the interactive CLI
 python -m src.agents.climate_agent
 ```
+
+If the local API is not running, the agent reports the connection error instead
+of guessing a prediction.
 
 Type `exit` or `quit` to stop. The agent makes at most four model/tool round trips per message.
 
@@ -196,7 +210,7 @@ You: Tomorrow looks like 24 C, 68% humidity, 12 km/h wind, 6 oktas of cloud,
 Agent: [calls predict_rain(temperature=24, humidity=68, wind_speed=12,
         cloud_cover=6, pressure=1004)]
 
-Agent: The model predicts Rain with about 82% confidence. Falling pressure
+Agent: The model predicts Rain with about 51% confidence. Falling pressure
 combined with high humidity is the strongest rain signal in these values.
 Keep in mind that the model was trained on Australian WeatherAUS data, so it
 may not generalise to other climates.
@@ -246,7 +260,7 @@ To validate the choice of Random Forest, we benchmarked it against standard base
 > **Dataset / split note:** These scores are produced by `src/experiment_runner.py` on a synthetic `sklearn.datasets.make_classification` dataset (1,000 samples, 5 features, 80/20 split), **not on WeatherAUS**. They are a model-family sanity check only. The WeatherAUS result is the ~0.85 test accuracy reported above; the two sets of numbers should not be compared directly.
 
 **Key Findings:**
-* **Non-Linear Capability:** The Random Forest outperformed the Logistic Regression baseline (~5.5% improvement), indicating that the weather data contains complex, non-linear feature interactions that simple linear models cannot capture.
+* **Non-Linear Capability:** The Random Forest outperformed the Logistic Regression baseline (3.5 percentage points improvement), indicating that the weather data contains complex, non-linear feature interactions that simple linear models cannot capture.
 * **Stability:** Unlike the single Decision Tree, which is prone to overfitting, the Random Forest (ensemble method) maintained the highest accuracy by averaging predictions across multiple estimators.
 
 ---
@@ -287,11 +301,15 @@ AWS-ClimateML/
 │
 ├── coding/
 │   └── AWS-ClimateML/          # Existing Flask app + ML pipeline
-│       ├── app.py              # Flask API (/, /get_weather)
+│       ├── app.py              # Flask API (/, /get_weather, /predict)
 │       ├── preprocess.py
 │       ├── train_model.py
 │       ├── src/                # Training / experiment scripts
-│       ├── model/model.pkl     # Serialized RandomForest model
+│       │   └── train.py        # Trains the 5-feature pipeline
+│       ├── model/model.pkl     # Original 20-feature artifact (untouched)
+│       ├── models/
+│       │   ├── model_5feat.pkl # New 5-feature Pipeline used by /predict
+│       │   └── MODEL_INFO.md   # Metrics, split, versions
 │       ├── data/weatherAUS.csv
 │       ├── templates/index.html
 │       └── requirements.txt    # Production API dependencies
@@ -305,7 +323,8 @@ AWS-ClimateML/
 │       └── templates/chat.html
 │
 ├── tests/                      # Offline pytest suite
-│   └── test_agent_tools.py
+│   ├── test_agent_tools.py
+│   └── test_predict_endpoint.py
 │
 ├── requirements-agent.txt      # Local agent dependencies
 ├── requirements-dev.txt        # Agent + test dependencies
